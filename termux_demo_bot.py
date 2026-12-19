@@ -82,19 +82,31 @@ async def main():
     state=load_state()
     async with MT5WebClient(uri=uri) as c:
         await c.login(login, password)
-        account=await c.get_account()
+        # pymt5 1.1.x documents account_info() as a dict and terminal_info()
+        # as the best-effort source for server/trading-right metadata.
+        account=await c.account_info()
+        terminal={}
+        try:
+            terminal=await c.terminal_info()
+        except Exception as e:
+            log(f"terminal_info alınamadı: {type(e).__name__}: {e}")
+        account_map=as_map(account)
+        terminal_map=as_map(terminal)
         demo_flag=val(account,"demo","is_demo","demo_account",default=False)
-        mode=str(val(account,"trade_mode","account_mode","account_type",default="")).upper()
-        server=str(val(account,"server","server_name",default="")).upper()
-        is_demo=truthy(demo_flag) or "DEMO" in mode or "DEMO" in server
+        account_server=str(val(account,"server","server_name",default="") or "")
+        terminal_server=str(val(terminal,"server","server_name",default="") or "")
+        mode=str(val(account,"trade_mode","account_mode","account_type",default="") or "").upper()
+        combined_server=(account_server+" "+terminal_server).upper()
+        is_demo=truthy(demo_flag) or "DEMO" in mode or "DEMO" in combined_server
         if not is_demo:
-            # Print only non-secret account metadata to make the server response diagnosable.
-            meta=as_map(account)
-            safe={k:v for k,v in meta.items() if any(t in str(k).lower() for t in
-                  ("demo","mode","server","trade_allowed","balance","equity","currency","login"))}
-            log(f"Demo hesabı alanları tanınamadı; güvenlik için emir kapalı. Alanlar: {safe}")
-            raise RuntimeError("GÜVENLİK KİLİDİ: Demo hesap sunucu/hesap alanlarından doğrulanamadı.")
-        allowed=val(account,"trade_allowed","trade_allowed_flag","trading_allowed",default=True)
+            safe_account={k:v for k,v in account_map.items() if any(t in str(k).lower() for t in
+                ("demo","mode","server","trade_allowed","balance","equity","currency","login"))}
+            safe_terminal={k:v for k,v in terminal_map.items() if any(t in str(k).lower() for t in
+                ("demo","mode","server","trade_allowed","tradeapi","connected"))}
+            log(f"Demo doğrulaması başarısız. account_info={safe_account}; terminal_info={safe_terminal}")
+            raise RuntimeError("GÜVENLİK KİLİDİ: Sunucu MetaQuotes-Demo/demo olarak doğrulanmadı; emir gönderilmeyecek.")
+        allowed=val(terminal,"trade_allowed","trade_allowed_flag","trading_allowed",
+                    default=val(account,"trade_allowed","trade_allowed_flag","trading_allowed",default=True))
         if not truthy(allowed):
             raise RuntimeError("Hesapta işlem izni kapalı. Emir gönderilmeyecek.")
         balance=float(val(account,"balance",default=0) or 0)

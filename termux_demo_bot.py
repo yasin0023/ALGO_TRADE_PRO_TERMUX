@@ -49,6 +49,20 @@ def truthy(x):
     if isinstance(x, str): return x.strip().lower() in ("1","true","yes","on","allowed")
     return False
 
+def clean_value(x):
+    if isinstance(x, (str,int,float,bool)) or x is None: return x
+    if isinstance(x, dict): return {str(k):clean_value(v) for k,v in x.items()}
+    if isinstance(x, (list,tuple)): return [clean_value(v) for v in x]
+    try: return {str(k):clean_value(v) for k,v in vars(x).items() if not str(k).startswith('_')}
+    except Exception: return str(x)
+
+def write_panel_snapshot(account, positions, status='RUNNING', note=''):
+    snapshot={'updated_at':datetime.now(timezone.utc).isoformat(),'status':status,'note':note,
+              'account':clean_value(account),'positions':[clean_value(p) for p in (positions or [])],
+              'source':'MT5 Web Terminal demo'}
+    tmp=Path('termux_demo_panel.json.tmp')
+    tmp.write_text(json.dumps(snapshot,ensure_ascii=False,indent=2,default=str))
+    tmp.replace('termux_demo_panel.json')
 def load_state():
     if STATE.exists():
         try: return json.loads(STATE.read_text())
@@ -112,6 +126,11 @@ async def main():
         balance=float(val(account,"balance",default=0) or 0)
         equity=float(val(account,"equity",default=balance) or balance)
         log(f"DEMO bağlantısı doğrulandı | bakiye={balance:.2f} {val(account,'currency',default='')} | özsermaye={equity:.2f}")
+        try:
+            initial_positions=await c.positions_get() or []
+            write_panel_snapshot(account,initial_positions,'RUNNING','Demo bağlantısı aktif; tarama sürüyor.')
+        except Exception as pe:
+            log(f'Panel ilk verisi yazılamadı: {pe}')
         while True:
             today=datetime.now(timezone.utc).date().isoformat()
             if state.get("date") != today:
@@ -195,6 +214,12 @@ async def main():
                         except Exception as e:
                             log(f"{symbol}: atlandı/hata: {type(e).__name__}: {e}")
                 save_state(state)
+                try:
+                    fresh_account=await c.account_info()
+                    fresh_positions=await c.positions_get() or []
+                    write_panel_snapshot(fresh_account,fresh_positions,'RUNNING','Son tarama tamamlandı.')
+                except Exception as pe:
+                    log(f'Panel güncelleme hatası: {type(pe).__name__}: {pe}')
             except Exception as e:
                 log(f"Döngü hatası: {type(e).__name__}: {e}")
             await asyncio.sleep(INTERVAL)

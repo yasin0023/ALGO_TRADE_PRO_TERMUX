@@ -7,8 +7,10 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from pymt5 import MT5WebClient
 
-STATE = Path("termux_demo_state.json")
-LOG = Path("termux_demo_bot.log")
+BASE_DIR = Path(__file__).resolve().parent
+STATE = BASE_DIR / "termux_demo_state.json"
+LOG = BASE_DIR / "termux_demo_bot.log"
+PANEL_OUT = BASE_DIR / "termux_demo_panel.json"
 RISK = float(os.getenv("BOT_RISK_PCT", "0.25")) / 100.0
 DAILY_STOP = float(os.getenv("BOT_DAILY_STOP_PCT", "1.0")) / 100.0
 MAX_POSITIONS = int(os.getenv("BOT_MAX_POSITIONS", "2"))
@@ -60,9 +62,9 @@ def write_panel_snapshot(account, positions, status='RUNNING', note=''):
     snapshot={'updated_at':datetime.now(timezone.utc).isoformat(),'status':status,'note':note,
               'account':clean_value(account),'positions':[clean_value(p) for p in (positions or [])],
               'source':'MT5 Web Terminal demo'}
-    tmp=Path('termux_demo_panel.json.tmp')
+    tmp=PANEL_OUT.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(snapshot,ensure_ascii=False,indent=2,default=str))
-    tmp.replace('termux_demo_panel.json')
+    tmp.replace(PANEL_OUT)
 def load_state():
     if STATE.exists():
         try: return json.loads(STATE.read_text())

@@ -132,7 +132,31 @@ async def main():
                         if any(str(val(p,"symbol",default=""))==symbol for p in positions): continue
                         try:
                             info=await c.get_full_symbol_info(symbol)
-                            rates=await c.get_rates(symbol, 15, int(time.time())-60*60*24*12, int(time.time()))
+                            rates=None
+                            rate_errors=[]
+                            for fmt in ("standard","extended"):
+                                try:
+                                    candidate=await c.get_rates(symbol, 15, int(time.time())-60*60*24*12, int(time.time()), bar_format=fmt)
+                                    # Reject structurally implausible decodes rather than trading on guessed data.
+                                    if candidate and len(candidate)>=230:
+                                        ts=[int(val(x,"time",default=0) or 0) for x in candidate[-20:]]
+                                        px=[float(val(x,"close",default=0) or 0) for x in candidate[-20:]]
+                                        now=int(time.time())
+                                        sane=(all(1_400_000_000 < t <= now+86400 for t in ts)
+                                              and all(p>0 and math.isfinite(p) for p in px)
+                                              and all(ts[i] < ts[i+1] for i in range(len(ts)-1)))
+                                        if sane:
+                                            rates=candidate
+                                            log(f"{symbol}: {fmt} mum formatı makul veriyle doğrulandı")
+                                            break
+                                        rate_errors.append(f"{fmt}: veri tutarlılık kontrolü başarısız")
+                                    else:
+                                        rate_errors.append(f"{fmt}: yetersiz bar")
+                                except Exception as re:
+                                    rate_errors.append(f"{fmt}: {type(re).__name__}: {re}")
+                            if rates is None:
+                                log(f"{symbol}: mum verisi güvenle çözülemedi; {rate_errors}")
+                                continue
                             side=signal_from_rates(rates)
                             if not side: continue
                             tick=await c.get_tick(symbol)

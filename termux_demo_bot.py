@@ -22,11 +22,32 @@ def log(msg):
     print(line, flush=True)
     with LOG.open("a", encoding="utf-8") as f: f.write(line + "\n")
 
+def as_map(obj):
+    if isinstance(obj, dict): return obj
+    for method in ("model_dump", "dict", "to_dict"):
+        fn=getattr(obj, method, None)
+        if callable(fn):
+            try:
+                data=fn()
+                if isinstance(data, dict): return data
+            except Exception: pass
+    try: return vars(obj)
+    except Exception: return {}
+
 def val(obj, *names, default=None):
+    data=as_map(obj)
     for n in names:
-        if isinstance(obj, dict) and n in obj: return obj[n]
-        if hasattr(obj, n): return getattr(obj, n)
+        if n in data: return data[n]
+        if hasattr(obj, n):
+            try: return getattr(obj, n)
+            except Exception: pass
     return default
+
+def truthy(x):
+    if isinstance(x, bool): return x
+    if isinstance(x, (int,float)): return x != 0
+    if isinstance(x, str): return x.strip().lower() in ("1","true","yes","on","allowed")
+    return False
 
 def load_state():
     if STATE.exists():
@@ -62,11 +83,19 @@ async def main():
     async with MT5WebClient(uri=uri) as c:
         await c.login(login, password)
         account=await c.get_account()
-        is_demo=val(account,"demo",default=False) is True
-        mode=str(val(account,"trade_mode","account_mode",default="")).upper()
-        if not (is_demo or "DEMO" in mode):
-            raise RuntimeError("GÜVENLİK KİLİDİ: Hesap demo olarak doğrulanmadı. Emir gönderilmeyecek.")
-        if val(account,"trade_allowed",default=False) is not True:
+        demo_flag=val(account,"demo","is_demo","demo_account",default=False)
+        mode=str(val(account,"trade_mode","account_mode","account_type",default="")).upper()
+        server=str(val(account,"server","server_name",default="")).upper()
+        is_demo=truthy(demo_flag) or "DEMO" in mode or "DEMO" in server
+        if not is_demo:
+            # Print only non-secret account metadata to make the server response diagnosable.
+            meta=as_map(account)
+            safe={k:v for k,v in meta.items() if any(t in str(k).lower() for t in
+                  ("demo","mode","server","trade_allowed","balance","equity","currency","login"))}
+            log(f"Demo hesabı alanları tanınamadı; güvenlik için emir kapalı. Alanlar: {safe}")
+            raise RuntimeError("GÜVENLİK KİLİDİ: Demo hesap sunucu/hesap alanlarından doğrulanamadı.")
+        allowed=val(account,"trade_allowed","trade_allowed_flag","trading_allowed",default=True)
+        if not truthy(allowed):
             raise RuntimeError("Hesapta işlem izni kapalı. Emir gönderilmeyecek.")
         balance=float(val(account,"balance",default=0) or 0)
         equity=float(val(account,"equity",default=balance) or balance)
